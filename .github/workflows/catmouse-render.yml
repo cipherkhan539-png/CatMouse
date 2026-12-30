@@ -1,0 +1,43 @@
+name: catmouse-render
+on: [push]
+permissions:
+  contents: write
+jobs:
+  chunk:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg python3-pil unzip
+      - name: Render piece
+        run: |
+          unzip -o catmouse-render.zip -d work
+          START=$(( ${{ matrix.part }} * 50 )); END=$(( START + 50 )); if [ $END -gt 999 ]; then END=999; fi
+          python3 work/render.py $START $END piece-${{ matrix.part }}.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: piece-${{ matrix.part }}
+          path: piece-${{ matrix.part }}.mp4
+  stitch:
+    needs: chunk
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: pieces
+      - name: Stitch and mux voice
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg unzip
+          unzip -o catmouse-render.zip -d work
+          for i in $(seq 0 19); do echo "file 'pieces/piece-$i/piece-$i.mp4'"; done > list.txt
+          ffmpeg -y -v error -f concat -safe 0 -i list.txt -i work/voice.wav -c:v copy -c:a aac -b:a 192k -shortest catmouse-HD.mp4
+          ffprobe -v error -show_entries format=duration -of csv=p=0 catmouse-HD.mp4
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create catmouse-${{ github.run_number }} catmouse-HD.mp4 --title "Cat Mouse HD" --notes "1080x1920 torn captions in code" || gh release upload catmouse-${{ github.run_number }} catmouse-HD.mp4 --clobber
